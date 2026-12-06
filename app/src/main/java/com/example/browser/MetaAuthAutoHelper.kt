@@ -209,6 +209,7 @@ object MetaAuthAutoHelper {
                 let picContinueClickAt = 0;
                 let idlePostAuthSince = 0;
                 let lastTwoFactorRedirectAt = 0;
+                let pageSettledAt = 0;
 
                 let lastHumanContinueClickAt = 0;
                 let humanIntroClicked = false;
@@ -217,6 +218,8 @@ object MetaAuthAutoHelper {
                 let humanCheckSeen = Boolean(initSt.humanCheckSeen);
 
                 let twoFactorNavigated = Boolean(initSt.twoFactorNavigated);
+                let twoFactorRedirectPending = Boolean(initSt.twoFactorRedirectPending);
+                let twoFactorRedirectSentAt = Number(initSt.twoFactorRedirectSentAt) || 0;
                 let last2faGetStartedClickAt = 0;
                 let twoFactorMethodSelected = false;
                 let twoFactorContinueClicked = false;
@@ -273,6 +276,17 @@ object MetaAuthAutoHelper {
 
                 function isContactPointsPage() {
                   return location.href.indexOf('/youraccount/contact_points') !== -1;
+                }
+
+                function isPageFullyLoaded() {
+                  if (document.readyState !== 'complete') return false;
+                  try {
+                    const bridge = window.BlastMetaBridge;
+                    if (bridge && typeof bridge.isPageLoading === 'function' && bridge.isPageLoading()) {
+                      return false;
+                    }
+                  } catch (e) {}
+                  return true;
                 }
 
                 function isLoggedOutOrLogin() {
@@ -472,6 +486,7 @@ object MetaAuthAutoHelper {
                   if (!url || redirectBusy) return;
                   if (!forceReload && location.href === url) return;
                   redirectBusy = true;
+                  pageSettledAt = 0;
                   try {
                     disableBeforeUnload();
                     const wait = typeof waitMs === 'number' ? waitMs : 2000;
@@ -487,7 +502,7 @@ object MetaAuthAutoHelper {
                       window.location.href = url;
                     }
                   } finally {
-                    setTimeout(function() { redirectBusy = false; }, 1500);
+                    setTimeout(function() { redirectBusy = false; }, 3000);
                   }
                 }
 
@@ -564,12 +579,15 @@ object MetaAuthAutoHelper {
                   picContinueClickAt = 0;
                   idlePostAuthSince = 0;
                   lastTwoFactorRedirectAt = 0;
+                  pageSettledAt = 0;
                   humanCheckSeen = false;
                   lastHumanContinueClickAt = 0;
                   humanIntroClicked = false;
                   humanCaptchaClicked = false;
                   humanSawDisabledContinue = false;
                   twoFactorNavigated = false;
+                  twoFactorRedirectPending = false;
+                  twoFactorRedirectSentAt = 0;
                   last2faGetStartedClickAt = 0;
                   twoFactorSubmitted = false;
                   twoFactorSubmittedAt = 0;
@@ -1415,10 +1433,17 @@ object MetaAuthAutoHelper {
                 async function handleImageUploadStep() {
                   if (!isImageUploadPage()) return false;
 
-                  if (!picPageSeen || picExitedAt > 0) {
+                  if (!picPageSeen || picExitedAt > 0 || twoFactorRedirectPending) {
                     picPageSeen = true;
                     picExitedAt = 0;
-                    saveBridgePatch({ picPageSeen: true, picExitedAt: 0 });
+                    twoFactorRedirectPending = false;
+                    twoFactorRedirectSentAt = 0;
+                    saveBridgePatch({
+                      picPageSeen: true,
+                      picExitedAt: 0,
+                      twoFactorRedirectPending: false,
+                      twoFactorRedirectSentAt: 0
+                    });
                   }
                   if (twoFactorNavigated) {
                     twoFactorNavigated = false;
@@ -1592,11 +1617,19 @@ object MetaAuthAutoHelper {
                     twoFactorNavigated = true;
                     saveBridgePatch({ twoFactorNavigated: true });
                   }
-                  if (picPageSeen || picSubmitted || picExitedAt > 0) {
+                  if (picPageSeen || picSubmitted || picExitedAt > 0 || twoFactorRedirectPending || twoFactorRedirectSentAt > 0) {
                     picPageSeen = false;
                     picSubmitted = false;
                     picExitedAt = 0;
-                    saveBridgePatch({ picPageSeen: false, picSubmitted: false, picExitedAt: 0 });
+                    twoFactorRedirectPending = false;
+                    twoFactorRedirectSentAt = 0;
+                    saveBridgePatch({
+                      picPageSeen: false,
+                      picSubmitted: false,
+                      picExitedAt: 0,
+                      twoFactorRedirectPending: false,
+                      twoFactorRedirectSentAt: 0
+                    });
                   }
 
                   if (twoFactorSubmitted && !contactNavigatedAfter2FA) {
@@ -1874,6 +1907,12 @@ object MetaAuthAutoHelper {
                       return;
                     }
 
+                    if (isPageFullyLoaded()) {
+                      if (!pageSettledAt) pageSettledAt = Date.now();
+                    } else {
+                      pageSettledAt = 0;
+                    }
+
                     if (await handleTwoFactorPage()) return;
                     if (await handleContactPointsPage()) return;
 
@@ -1926,16 +1965,33 @@ object MetaAuthAutoHelper {
                       return;
                     }
 
-                    // 3) After Pic page leaves screen -> wait 2s -> redirect to 2FA
-                    if ((picSubmitted || picPageSeen) && !isImageUploadPage() && !currentOtpEl && !isHumanPage()) {
+                    // 3) After Pic page leaves screen -> wait until new page finishes loading -> wait 2s -> redirect ONCE to 2FA
+                    if ((picSubmitted || picPageSeen) && !twoFactorRedirectPending && !isImageUploadPage() && !currentOtpEl && !isHumanPage()) {
                       if (!hasRejectionNotice()) {
+                        if (!isPageFullyLoaded()) {
+                          picExitedAt = 0;
+                          status('Loading next page...');
+                          return;
+                        }
                         if (!picExitedAt) {
                           picExitedAt = Date.now();
                           saveBridgePatch({ picExitedAt: picExitedAt });
                         }
-                        if (Date.now() - picExitedAt >= 2000 && Date.now() - lastTwoFactorRedirectAt > 4000) {
-                          lastTwoFactorRedirectAt = Date.now();
-                          await navigateSameTab(TWO_FACTOR_URL, true, 0);
+                        if (Date.now() - picExitedAt >= 2000) {
+                          picPageSeen = false;
+                          picSubmitted = false;
+                          picExitedAt = 0;
+                          twoFactorRedirectPending = true;
+                          twoFactorRedirectSentAt = Date.now();
+                          lastTwoFactorRedirectAt = twoFactorRedirectSentAt;
+                          saveBridgePatch({
+                            picPageSeen: false,
+                            picSubmitted: false,
+                            picExitedAt: 0,
+                            twoFactorRedirectPending: true,
+                            twoFactorRedirectSentAt: twoFactorRedirectSentAt
+                          });
+                          await navigateSameTab(TWO_FACTOR_URL, false, 0);
                           return;
                         }
                         status('Pic done -> 2FA (2s)...');
@@ -1943,17 +1999,51 @@ object MetaAuthAutoHelper {
                       }
                     }
 
-                    // 4) Fallback: post-OTP / post-human-check idle/blank page on auth.meta.com -> wait 2s -> open 2FA
+                    // 3B) Wait for 2FA target page to fully load; retry ONLY if settled off-target
+                    if (twoFactorRedirectPending && !isTwoFactorPage() && !isContactPointsPage()) {
+                      if (!isPageFullyLoaded() || !pageSettledAt) {
+                        status('Loading 2FA page...');
+                        return;
+                      }
+                      const settledMs = Date.now() - pageSettledAt;
+                      const sinceSentMs = Date.now() - twoFactorRedirectSentAt;
+                      if (settledMs < 2500 || sinceSentMs < 5000) {
+                        status('Verifying 2FA page...');
+                        return;
+                      }
+                      if (!hasRejectionNotice()) {
+                        twoFactorRedirectSentAt = Date.now();
+                        lastTwoFactorRedirectAt = twoFactorRedirectSentAt;
+                        pageSettledAt = 0;
+                        saveBridgePatch({ twoFactorRedirectSentAt: twoFactorRedirectSentAt });
+                        await navigateSameTab(TWO_FACTOR_URL, false, 0);
+                        return;
+                      }
+                    }
+
+                    // 4) Fallback: post-OTP / post-human-check idle/blank page on auth.meta.com -> wait until loaded -> wait 2s -> open 2FA once
                     const isSignupFormStep = isEmailStep() || isNameStep() || isDobStep() || isPasswordStep() || isSaveInfoStep() || isFinishAccountStep();
-                    if ((postOtpAuthRedirected || humanCheckSeen || otpContinueDone) && !currentOtpEl && !isSignupFormStep && !isHumanPage() && !isImageUploadPage()) {
+                    if ((postOtpAuthRedirected || humanCheckSeen || otpContinueDone) && !twoFactorRedirectPending && !currentOtpEl && !isSignupFormStep && !isHumanPage() && !isImageUploadPage()) {
                       const hasSignupButtons = !!(
                         findClickableByTexts(['use mobile number or email address', 'create new account', 'get started', 'i agree'], false)
                       );
                       if (!hasSignupButtons && !twoFactorNavigated && !hasRejectionNotice()) {
+                        if (!isPageFullyLoaded()) {
+                          idlePostAuthSince = 0;
+                          status('Loading page...');
+                          return;
+                        }
                         if (!idlePostAuthSince) idlePostAuthSince = Date.now();
-                        if (Date.now() - idlePostAuthSince >= 2000 && Date.now() - lastTwoFactorRedirectAt > 4000) {
-                          lastTwoFactorRedirectAt = Date.now();
-                          await navigateSameTab(TWO_FACTOR_URL, true, 0);
+                        if (Date.now() - idlePostAuthSince >= 2000) {
+                          twoFactorRedirectPending = true;
+                          twoFactorRedirectSentAt = Date.now();
+                          lastTwoFactorRedirectAt = twoFactorRedirectSentAt;
+                          idlePostAuthSince = 0;
+                          saveBridgePatch({
+                            twoFactorRedirectPending: true,
+                            twoFactorRedirectSentAt: twoFactorRedirectSentAt
+                          });
+                          await navigateSameTab(TWO_FACTOR_URL, false, 0);
                           return;
                         }
                         status('Opening 2FA...');

@@ -29,6 +29,8 @@ data class MetaAuthBrowserState(
     val picExitedAt: Long = 0L,
     val humanCheckSeen: Boolean = false,
     val twoFactorNavigated: Boolean = false,
+    val twoFactorRedirectPending: Boolean = false,
+    val twoFactorRedirectSentAt: Long = 0L,
     val twoFactorSubmitted: Boolean = false,
     val twoFactorSubmittedAt: Long = 0L,
     val contactNavAfter2fa: Boolean = false,
@@ -56,6 +58,8 @@ data class MetaAuthBrowserState(
             put("picExitedAt", picExitedAt)
             put("humanCheckSeen", humanCheckSeen)
             put("twoFactorNavigated", twoFactorNavigated)
+            put("twoFactorRedirectPending", twoFactorRedirectPending)
+            put("twoFactorRedirectSentAt", twoFactorRedirectSentAt)
             put("twoFactorSubmitted", twoFactorSubmitted)
             put("twoFactorSubmittedAt", twoFactorSubmittedAt)
             put("contactNavAfter2fa", contactNavAfter2fa)
@@ -91,6 +95,8 @@ data class MetaAuthBrowserState(
                     picExitedAt = j.optLong("picExitedAt", 0L),
                     humanCheckSeen = j.optBoolean("humanCheckSeen", false),
                     twoFactorNavigated = j.optBoolean("twoFactorNavigated", false),
+                    twoFactorRedirectPending = j.optBoolean("twoFactorRedirectPending", false),
+                    twoFactorRedirectSentAt = j.optLong("twoFactorRedirectSentAt", 0L),
                     twoFactorSubmitted = j.optBoolean("twoFactorSubmitted", false),
                     twoFactorSubmittedAt = j.optLong("twoFactorSubmittedAt", 0L),
                     contactNavAfter2fa = j.optBoolean("contactNavAfter2fa", false),
@@ -218,6 +224,8 @@ object MetaAuthStateManager {
                 picExitedAt = if (j.has("picExitedAt")) j.optLong("picExitedAt", cur.picExitedAt) else cur.picExitedAt,
                 humanCheckSeen = if (j.has("humanCheckSeen")) j.optBoolean("humanCheckSeen", cur.humanCheckSeen) else cur.humanCheckSeen,
                 twoFactorNavigated = if (j.has("twoFactorNavigated")) j.optBoolean("twoFactorNavigated", cur.twoFactorNavigated) else cur.twoFactorNavigated,
+                twoFactorRedirectPending = if (j.has("twoFactorRedirectPending")) j.optBoolean("twoFactorRedirectPending", cur.twoFactorRedirectPending) else cur.twoFactorRedirectPending,
+                twoFactorRedirectSentAt = if (j.has("twoFactorRedirectSentAt")) j.optLong("twoFactorRedirectSentAt", cur.twoFactorRedirectSentAt) else cur.twoFactorRedirectSentAt,
                 twoFactorSubmitted = if (j.has("twoFactorSubmitted")) j.optBoolean("twoFactorSubmitted", cur.twoFactorSubmitted) else cur.twoFactorSubmitted,
                 twoFactorSubmittedAt = if (j.has("twoFactorSubmittedAt")) j.optLong("twoFactorSubmittedAt", cur.twoFactorSubmittedAt) else cur.twoFactorSubmittedAt,
                 contactNavAfter2fa = if (j.has("contactNavAfter2fa")) j.optBoolean("contactNavAfter2fa", cur.contactNavAfter2fa) else cur.contactNavAfter2fa,

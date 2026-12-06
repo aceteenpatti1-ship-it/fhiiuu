@@ -98,6 +98,7 @@ class WebViewHolder(
     var latestCallbacks: WebViewCallbacks? = null
     var clientsAttached: Boolean = false
     var lastZoomedDesktopUrl: String = ""
+    @Volatile var isPageLoading: Boolean = false
 }
 
 class WebViewStore(private val appContext: Context) {
@@ -331,6 +332,11 @@ class WebViewStore(private val appContext: Context) {
         @JavascriptInterface
         fun savePatchJson(jsonPatch: String) {
             MetaAuthStateManager.savePatch(appContext, holder.browserId, jsonPatch)
+        }
+
+        @JavascriptInterface
+        fun isPageLoading(): Boolean {
+            return holder.isPageLoading
         }
 
         @JavascriptInterface
@@ -903,6 +909,7 @@ class WebViewStore(private val appContext: Context) {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val safeUrl = url.orEmpty()
                 val holder = holders[key(browserId, tabId)]
+                holder?.isPageLoading = true
                 if (view != null && holder?.metaAutoEnabled == true && MetaAuthAutoHelper.isMetaUrl(safeUrl)) {
                     view.evaluateJavascript(MetaAuthAutoHelper.buildInstallScript(true), null)
                 }
@@ -918,6 +925,7 @@ class WebViewStore(private val appContext: Context) {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url.orEmpty()
                 val holder = holders[key(browserId, tabId)]
+                holder?.isPageLoading = false
                 if (holder?.autoSignupEnabled == true || holder?.metaAutoEnabled == true) {
                     getCookieManagerForBrowser(browserId).flush()
                 }
@@ -996,6 +1004,7 @@ class WebViewStore(private val appContext: Context) {
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
+                    holders[key(browserId, tabId)]?.isPageLoading = false
                     val desc = error?.description?.toString().orEmpty()
                     if (desc.contains("PROXY", ignoreCase = true) ||
                         desc.contains("TUNNEL", ignoreCase = true) ||
