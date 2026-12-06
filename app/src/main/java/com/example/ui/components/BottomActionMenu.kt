@@ -86,6 +86,10 @@ fun BottomActionMenu(
     metaStartInProgress: Boolean = false,
     onMetaStart: () -> Unit = {},
     onMetaStop: () -> Unit = {},
+    managePassActive: Boolean = false,
+    managePassInProgress: Boolean = false,
+    onManagePassStart: () -> Unit = {},
+    onManagePassStop: () -> Unit = {},
     onOpenUserAgent: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -208,6 +212,22 @@ fun BottomActionMenu(
                     isLoading = metaStartInProgress,
                     onClick = onMetaStart,
                     onLongClick = if (metaAutoEnabled) onMetaStop else null
+                )
+            }
+
+            item(key = "manage_pass") {
+                ActionMenuPill(
+                    label = if (managePassActive) "Manage Pass • ON" else "Manage Pass",
+                    icon = Icons.Rounded.Key,
+                    testTag = "manage_pass_button",
+                    highlighted = true,
+                    accentDotColor = if (managePassActive) Color.White else null,
+                    activeContainerColor = if (managePassActive) Color(0xFF4F46E5) else Color(0xFF3730A3),
+                    activeContentColor = Color.White,
+                    activeBorderColor = Color(0xFF818CF8),
+                    isLoading = managePassInProgress,
+                    onClick = onManagePassStart,
+                    onLongClick = if (managePassActive) onManagePassStop else null
                 )
             }
 

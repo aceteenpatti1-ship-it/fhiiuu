@@ -169,6 +169,7 @@ object MetaAuthAutoHelper {
                 let panelNumberEl = null;
                 let panelPassEl = null;
                 let panelStartBtn = null;
+                let panelManageBtn = null;
                 let panelDismissed = false;
 
                 let redirectBusy = false;
@@ -681,6 +682,7 @@ object MetaAuthAutoHelper {
                     panelDismissed = true;
                     panel.remove();
                     panelStartBtn = null;
+                    panelManageBtn = null;
                     panelEmailEl = null;
                     panelStatus = null;
                     panelNumberEl = null;
@@ -707,6 +709,30 @@ object MetaAuthAutoHelper {
                     try {
                       if (window.BlastMetaBridge && typeof window.BlastMetaBridge.requestFullRestart === 'function') {
                         window.BlastMetaBridge.requestFullRestart();
+                        return;
+                      }
+                    } catch (err) {}
+                  });
+
+                  panelManageBtn = document.createElement('button');
+                  panelManageBtn.id = 'meta-temptf-manage-btn';
+                  panelManageBtn.type = 'button';
+                  panelManageBtn.textContent = 'Manage Pass';
+                  panelManageBtn.style.cssText = [
+                    'width:100%', 'padding:3px 4px', 'margin-bottom:3px',
+                    'border:none', 'border-radius:5px',
+                    'background:#4f46e5',
+                    'color:#fff', 'font-size:9px', 'font-weight:700',
+                    'cursor:pointer', 'letter-spacing:.2px'
+                  ].join(';');
+                  panelManageBtn.addEventListener('pointerdown', function(e) { e.stopPropagation(); });
+                  panelManageBtn.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    status('Opening IG Login...');
+                    try {
+                      if (window.BlastMetaBridge && typeof window.BlastMetaBridge.requestManagePass === 'function') {
+                        window.BlastMetaBridge.requestManagePass();
                         return;
                       }
                     } catch (err) {}
@@ -764,7 +790,7 @@ object MetaAuthAutoHelper {
                   ].join(';');
 
                   syncPanelValues();
-                  panel.append(header, panelStartBtn, panelEmailEl, panelNumberEl, panelPassEl, panelStatus);
+                  panel.append(header, panelStartBtn, panelManageBtn, panelEmailEl, panelNumberEl, panelPassEl, panelStatus);
                   document.body.appendChild(panel);
 
                   let dragging = false;
@@ -943,6 +969,7 @@ object MetaAuthAutoHelper {
                     currentStage = 'name_done';
                     const randFirst = getRandomName(firstNames);
                     const randSur = getRandomName(surnames);
+                    saveBridgePatch({ metaFullName: randFirst + ' ' + randSur });
                     setNativeValue(firstNameField, randFirst);
                     blurField(firstNameField);
                     await sleep(45);

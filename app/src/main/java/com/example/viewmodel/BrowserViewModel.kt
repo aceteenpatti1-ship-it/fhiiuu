@@ -20,6 +20,7 @@ import com.example.browser.FreeTunnelManager
 import com.example.browser.LocalHeaderSanitizerProxy
 import com.example.browser.MetaAuthAutoHelper
 import com.example.browser.MetaAuthStateManager
+import com.example.browser.MetaManagePassHelper
 import com.example.browser.PhoneCatalog
 import com.example.browser.PrivacyFingerprintShield
 import com.example.browser.ProxyManager
@@ -124,6 +125,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val metaAutoEnabled: StateFlow<Boolean> = combine(
         MetaAuthStateManager.activeByBrowser,
+        _activeBrowserId
+    ) { map, activeId ->
+        map[activeId] == true
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _managePassStartInProgress = MutableStateFlow(false)
+    val managePassStartInProgress: StateFlow<Boolean> = _managePassStartInProgress.asStateFlow()
+
+    val metaManagePassEnabled: StateFlow<Boolean> = combine(
+        MetaAuthStateManager.activeManagePassByBrowser,
         _activeBrowserId
     ) { map, activeId ->
         map[activeId] == true
@@ -1224,6 +1235,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val appCtx = getApplication<Application>()
                 MetaAuthStateManager.startNewRun(appCtx, browser.id)
+                webViewStore.updateMetaManagePassForBrowser(browser.id, false)
                 webViewStore.updateMetaAutoForBrowser(browser.id, true)
                 webViewStore.clearMetaCookiesAndStorage(browser.id)
 
@@ -1266,6 +1278,84 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         MetaAuthStateManager.setFlowActive(getApplication(), browser.id, false)
         webViewStore.updateMetaAutoForBrowser(browser.id, false)
         _events.tryEmit(BrowserActionEvent.Message("${browser.name}: Meta Auto OFF"))
+    }
+
+    fun currentMetaCredentials(): Pair<String, String> {
+        val browser = currentBrowser() ?: return "" to "809090"
+        val st = MetaAuthStateManager.getState(getApplication(), browser.id)
+        return st.generatedNumber to st.password.ifBlank { "809090" }
+    }
+
+    fun startMetaManagePass(
+        targetBrowserId: String? = null,
+        targetTabId: String? = null,
+        customNumber: String = "",
+        customPassword: String = ""
+    ) {
+        val browser = if (!targetBrowserId.isNullOrBlank()) {
+            _browserSessions.value.firstOrNull { it.id == targetBrowserId }
+        } else {
+            currentBrowser()
+        } ?: return
+        val tab = if (!targetTabId.isNullOrBlank()) {
+            browser.tabs.firstOrNull { it.id == targetTabId } ?: browser.activeTab
+        } else {
+            browser.activeTab
+        } ?: return
+
+        if (_managePassStartInProgress.value) return
+        _managePassStartInProgress.value = true
+
+        viewModelScope.launch {
+            try {
+                val appCtx = getApplication<Application>()
+                val state = MetaAuthStateManager.startManagePassFlow(
+                    context = appCtx,
+                    browserId = browser.id,
+                    numberOverride = customNumber,
+                    passwordOverride = customPassword
+                )
+                if (state.generatedNumber.isBlank()) {
+                    MetaAuthStateManager.stopManagePassFlow(appCtx, browser.id)
+                    _events.tryEmit(BrowserActionEvent.Message("Phone number required for Manage Pass", isError = true))
+                    return@launch
+                }
+
+                webViewStore.updateMetaAutoForBrowser(browser.id, false)
+                webViewStore.updateMetaManagePassForBrowser(browser.id, true)
+                webViewStore.clearInstagramCookiesAndStorage(browser.id)
+
+                val targetUrl = MetaManagePassHelper.INSTAGRAM_LOGIN_URL
+                val title = UrlUtils.extractHost(targetUrl).ifBlank { "instagram.com" }
+                updateTabInState(browser.id, tab.id) {
+                    it.copy(
+                        url = targetUrl,
+                        title = title,
+                        isLoading = true,
+                        progress = 10,
+                        loadRequestId = System.nanoTime()
+                    )
+                }
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    repository.updateTabUrlAndTitle(tab.id, targetUrl, title)
+                }
+
+                _events.tryEmit(
+                    BrowserActionEvent.Message("Manage Pass: +880${state.generatedNumber} → instagram.com")
+                )
+            } catch (_: Throwable) {
+                _events.tryEmit(BrowserActionEvent.Message("Manage Pass failed", isError = true))
+            } finally {
+                _managePassStartInProgress.value = false
+            }
+        }
+    }
+
+    fun stopMetaManagePass() {
+        val browser = currentBrowser() ?: return
+        MetaAuthStateManager.stopManagePassFlow(getApplication(), browser.id)
+        webViewStore.updateMetaManagePassForBrowser(browser.id, false)
+        _events.tryEmit(BrowserActionEvent.Message("${browser.name}: Manage Pass OFF"))
     }
 
     fun openAutomationSignupUrl(url: String) {
@@ -1705,6 +1795,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 webViewStore.clearBrowserData(browser.id)
             }.onSuccess {
                 MetaAuthStateManager.setFlowActive(getApplication(), browser.id, false)
+                MetaAuthStateManager.stopManagePassFlow(getApplication(), browser.id)
+                webViewStore.updateMetaManagePassForBrowser(browser.id, false)
                 val freshTabId = UUID.randomUUID().toString()
                 val freshTab = TabSession(id = freshTabId, url = "", title = "Home")
                 updateBrowserInState(browser.id) {

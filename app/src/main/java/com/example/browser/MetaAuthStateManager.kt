@@ -39,7 +39,27 @@ data class MetaAuthBrowserState(
     val contactNavAfterMobile: Boolean = false,
     val lastOtpActive: Boolean = false,
     val panelX: Int = 0,
-    val panelY: Int = 0
+    val panelY: Int = 0,
+    val metaFullName: String = "",
+    val managePassActive: Boolean = false,
+    val manageUsername: String = "",
+    val manageNewPassword: String = "",
+    val manageIgCookies: String = "",
+    val managePassCompleted: Boolean = false,
+    val stepLoginDone: Boolean = false,
+    val stepMetaPickDone: Boolean = false,
+    val stepNameDone: Boolean = false,
+    val stepUserDone: Boolean = false,
+    val stepS5Done: Boolean = false,
+    val stepS6Done: Boolean = false,
+    val stepRedirectManageDone: Boolean = false,
+    val stepManageClickDone: Boolean = false,
+    val stepMoveOutDone: Boolean = false,
+    val stepYesContinueDone: Boolean = false,
+    val stepLoseAccessDone: Boolean = false,
+    val stepNewPassDone: Boolean = false,
+    val stepFinishMovingDone: Boolean = false,
+    val stepOk14Done: Boolean = false
 ) {
     fun toJsonString(): String {
         return JSONObject().apply {
@@ -69,6 +89,26 @@ data class MetaAuthBrowserState(
             put("lastOtpActive", lastOtpActive)
             put("panelX", panelX)
             put("panelY", panelY)
+            put("metaFullName", metaFullName)
+            put("managePassActive", managePassActive)
+            put("manageUsername", manageUsername)
+            put("manageNewPassword", manageNewPassword)
+            put("manageIgCookies", manageIgCookies)
+            put("managePassCompleted", managePassCompleted)
+            put("stepLoginDone", stepLoginDone)
+            put("stepMetaPickDone", stepMetaPickDone)
+            put("stepNameDone", stepNameDone)
+            put("stepUserDone", stepUserDone)
+            put("stepS5Done", stepS5Done)
+            put("stepS6Done", stepS6Done)
+            put("stepRedirectManageDone", stepRedirectManageDone)
+            put("stepManageClickDone", stepManageClickDone)
+            put("stepMoveOutDone", stepMoveOutDone)
+            put("stepYesContinueDone", stepYesContinueDone)
+            put("stepLoseAccessDone", stepLoseAccessDone)
+            put("stepNewPassDone", stepNewPassDone)
+            put("stepFinishMovingDone", stepFinishMovingDone)
+            put("stepOk14Done", stepOk14Done)
         }.toString()
     }
 
@@ -105,7 +145,27 @@ data class MetaAuthBrowserState(
                     contactNavAfterMobile = j.optBoolean("contactNavAfterMobile", false),
                     lastOtpActive = j.optBoolean("lastOtpActive", false),
                     panelX = j.optInt("panelX", 0),
-                    panelY = j.optInt("panelY", 0)
+                    panelY = j.optInt("panelY", 0),
+                    metaFullName = j.optString("metaFullName", ""),
+                    managePassActive = j.optBoolean("managePassActive", false),
+                    manageUsername = j.optString("manageUsername", ""),
+                    manageNewPassword = j.optString("manageNewPassword", ""),
+                    manageIgCookies = j.optString("manageIgCookies", ""),
+                    managePassCompleted = j.optBoolean("managePassCompleted", false),
+                    stepLoginDone = j.optBoolean("stepLoginDone", false),
+                    stepMetaPickDone = j.optBoolean("stepMetaPickDone", false),
+                    stepNameDone = j.optBoolean("stepNameDone", false),
+                    stepUserDone = j.optBoolean("stepUserDone", false),
+                    stepS5Done = j.optBoolean("stepS5Done", false),
+                    stepS6Done = j.optBoolean("stepS6Done", false),
+                    stepRedirectManageDone = j.optBoolean("stepRedirectManageDone", false),
+                    stepManageClickDone = j.optBoolean("stepManageClickDone", false),
+                    stepMoveOutDone = j.optBoolean("stepMoveOutDone", false),
+                    stepYesContinueDone = j.optBoolean("stepYesContinueDone", false),
+                    stepLoseAccessDone = j.optBoolean("stepLoseAccessDone", false),
+                    stepNewPassDone = j.optBoolean("stepNewPassDone", false),
+                    stepFinishMovingDone = j.optBoolean("stepFinishMovingDone", false),
+                    stepOk14Done = j.optBoolean("stepOk14Done", false)
                 )
             }.getOrDefault(MetaAuthBrowserState())
         }
@@ -122,6 +182,8 @@ object MetaAuthStateManager {
     private val cache = ConcurrentHashMap<String, MetaAuthBrowserState>()
     private val _activeByBrowser = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val activeByBrowser: StateFlow<Map<String, Boolean>> = _activeByBrowser.asStateFlow()
+    private val _activeManagePassByBrowser = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val activeManagePassByBrowser: StateFlow<Map<String, Boolean>> = _activeManagePassByBrowser.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -132,6 +194,7 @@ object MetaAuthStateManager {
             if (initialized) return
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val activeMap = mutableMapOf<String, Boolean>()
+            val manageMap = mutableMapOf<String, Boolean>()
             prefs.all.forEach { (key, value) ->
                 if (key.startsWith(KEY_PREFIX) && value is String) {
                     val bId = key.removePrefix(KEY_PREFIX)
@@ -139,10 +202,12 @@ object MetaAuthStateManager {
                         val st = MetaAuthBrowserState.fromJson(value)
                         cache[bId] = st
                         activeMap[bId] = st.flowStarted
+                        manageMap[bId] = st.managePassActive
                     }
                 }
             }
             _activeByBrowser.value = activeMap
+            _activeManagePassByBrowser.value = manageMap
             initialized = true
         }
     }
@@ -155,6 +220,78 @@ object MetaAuthStateManager {
 
     fun isFlowActive(context: Context, browserId: String): Boolean {
         return getState(context, browserId).flowStarted
+    }
+
+    fun isManagePassActive(context: Context, browserId: String): Boolean {
+        return getState(context, browserId).managePassActive
+    }
+
+    fun normalizeBdNumber10(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return when {
+            digits.startsWith("880") && digits.length >= 13 -> digits.substring(3, 13)
+            digits.startsWith("0") && digits.length >= 11 -> digits.substring(1, 11)
+            digits.length == 10 -> digits
+            else -> digits
+        }
+    }
+
+    fun startManagePassFlow(
+        context: Context,
+        browserId: String,
+        numberOverride: String = "",
+        passwordOverride: String = ""
+    ): MetaAuthBrowserState {
+        ensureInitialized(context)
+        if (browserId.isBlank()) return MetaAuthBrowserState(managePassActive = true)
+        synchronized(lock) {
+            val cur = cache[browserId] ?: MetaAuthBrowserState()
+            val cleanNumber = if (numberOverride.isNotBlank()) {
+                normalizeBdNumber10(numberOverride)
+            } else {
+                cur.generatedNumber
+            }
+            val cleanPass = passwordOverride.trim().ifBlank {
+                cur.password.ifBlank { MetaAuthBrowserState.DEFAULT_PASSWORD }
+            }
+            val updated = cur.copy(
+                flowStarted = false,
+                generatedNumber = cleanNumber,
+                password = cleanPass,
+                managePassActive = true,
+                manageUsername = "",
+                manageNewPassword = "",
+                manageIgCookies = "",
+                managePassCompleted = false,
+                stepLoginDone = false,
+                stepMetaPickDone = false,
+                stepNameDone = false,
+                stepUserDone = false,
+                stepS5Done = false,
+                stepS6Done = false,
+                stepRedirectManageDone = false,
+                stepManageClickDone = false,
+                stepMoveOutDone = false,
+                stepYesContinueDone = false,
+                stepLoseAccessDone = false,
+                stepNewPassDone = false,
+                stepFinishMovingDone = false,
+                stepOk14Done = false
+            )
+            persistLocked(context, browserId, updated)
+            return updated
+        }
+    }
+
+    fun stopManagePassFlow(context: Context, browserId: String): MetaAuthBrowserState {
+        ensureInitialized(context)
+        if (browserId.isBlank()) return MetaAuthBrowserState(managePassActive = false)
+        synchronized(lock) {
+            val cur = cache[browserId] ?: MetaAuthBrowserState()
+            val updated = cur.copy(managePassActive = false)
+            persistLocked(context, browserId, updated)
+            return updated
+        }
     }
 
     fun startNewRun(context: Context, browserId: String): MetaAuthBrowserState {
@@ -234,7 +371,27 @@ object MetaAuthStateManager {
                 contactNavAfterMobile = if (j.has("contactNavAfterMobile")) j.optBoolean("contactNavAfterMobile", cur.contactNavAfterMobile) else cur.contactNavAfterMobile,
                 lastOtpActive = if (j.has("lastOtpActive")) j.optBoolean("lastOtpActive", cur.lastOtpActive) else cur.lastOtpActive,
                 panelX = if (j.has("panelX")) j.optInt("panelX", cur.panelX) else cur.panelX,
-                panelY = if (j.has("panelY")) j.optInt("panelY", cur.panelY) else cur.panelY
+                panelY = if (j.has("panelY")) j.optInt("panelY", cur.panelY) else cur.panelY,
+                metaFullName = if (j.has("metaFullName")) j.optString("metaFullName", cur.metaFullName) else cur.metaFullName,
+                managePassActive = if (j.has("managePassActive")) j.optBoolean("managePassActive", cur.managePassActive) else cur.managePassActive,
+                manageUsername = if (j.has("manageUsername")) j.optString("manageUsername", cur.manageUsername) else cur.manageUsername,
+                manageNewPassword = if (j.has("manageNewPassword")) j.optString("manageNewPassword", cur.manageNewPassword) else cur.manageNewPassword,
+                manageIgCookies = if (j.has("manageIgCookies")) j.optString("manageIgCookies", cur.manageIgCookies) else cur.manageIgCookies,
+                managePassCompleted = if (j.has("managePassCompleted")) j.optBoolean("managePassCompleted", cur.managePassCompleted) else cur.managePassCompleted,
+                stepLoginDone = if (j.has("stepLoginDone")) j.optBoolean("stepLoginDone", cur.stepLoginDone) else cur.stepLoginDone,
+                stepMetaPickDone = if (j.has("stepMetaPickDone")) j.optBoolean("stepMetaPickDone", cur.stepMetaPickDone) else cur.stepMetaPickDone,
+                stepNameDone = if (j.has("stepNameDone")) j.optBoolean("stepNameDone", cur.stepNameDone) else cur.stepNameDone,
+                stepUserDone = if (j.has("stepUserDone")) j.optBoolean("stepUserDone", cur.stepUserDone) else cur.stepUserDone,
+                stepS5Done = if (j.has("stepS5Done")) j.optBoolean("stepS5Done", cur.stepS5Done) else cur.stepS5Done,
+                stepS6Done = if (j.has("stepS6Done")) j.optBoolean("stepS6Done", cur.stepS6Done) else cur.stepS6Done,
+                stepRedirectManageDone = if (j.has("stepRedirectManageDone")) j.optBoolean("stepRedirectManageDone", cur.stepRedirectManageDone) else cur.stepRedirectManageDone,
+                stepManageClickDone = if (j.has("stepManageClickDone")) j.optBoolean("stepManageClickDone", cur.stepManageClickDone) else cur.stepManageClickDone,
+                stepMoveOutDone = if (j.has("stepMoveOutDone")) j.optBoolean("stepMoveOutDone", cur.stepMoveOutDone) else cur.stepMoveOutDone,
+                stepYesContinueDone = if (j.has("stepYesContinueDone")) j.optBoolean("stepYesContinueDone", cur.stepYesContinueDone) else cur.stepYesContinueDone,
+                stepLoseAccessDone = if (j.has("stepLoseAccessDone")) j.optBoolean("stepLoseAccessDone", cur.stepLoseAccessDone) else cur.stepLoseAccessDone,
+                stepNewPassDone = if (j.has("stepNewPassDone")) j.optBoolean("stepNewPassDone", cur.stepNewPassDone) else cur.stepNewPassDone,
+                stepFinishMovingDone = if (j.has("stepFinishMovingDone")) j.optBoolean("stepFinishMovingDone", cur.stepFinishMovingDone) else cur.stepFinishMovingDone,
+                stepOk14Done = if (j.has("stepOk14Done")) j.optBoolean("stepOk14Done", cur.stepOk14Done) else cur.stepOk14Done
             )
             persistLocked(context, browserId, updated)
             return updated
@@ -247,6 +404,7 @@ object MetaAuthStateManager {
         synchronized(lock) {
             cache.remove(browserId)
             _activeByBrowser.update { it - browserId }
+            _activeManagePassByBrowser.update { it - browserId }
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .remove("$KEY_PREFIX$browserId")
@@ -257,6 +415,7 @@ object MetaAuthStateManager {
     private fun persistLocked(context: Context, browserId: String, state: MetaAuthBrowserState) {
         cache[browserId] = state
         _activeByBrowser.update { it + (browserId to state.flowStarted) }
+        _activeManagePassByBrowser.update { it + (browserId to state.managePassActive) }
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString("$KEY_PREFIX$browserId", state.toJsonString())

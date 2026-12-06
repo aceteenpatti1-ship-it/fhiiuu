@@ -62,7 +62,8 @@ data class WebViewCallbacks(
     val onRequestOtpFromTelegram: () -> Unit = {},
     val onHumanOrErrorDetected: (reason: String) -> Unit = {},
     val onSignupCompletedCandidate: (browserId: String) -> Unit = {},
-    val onMetaRestartRequested: (browserId: String, tabId: String) -> Unit = { _, _ -> }
+    val onMetaRestartRequested: (browserId: String, tabId: String) -> Unit = { _, _ -> },
+    val onMetaManagePassRequested: (browserId: String, tabId: String) -> Unit = { _, _ -> }
 )
 
 data class BrowserIdentitySnapshot(
@@ -91,6 +92,7 @@ class WebViewHolder(
     var autoSignupEnabled: Boolean = false
     var hasAutoBridgeAttached: Boolean = false
     var metaAutoEnabled: Boolean = false
+    var managePassActive: Boolean = false
     var hasMetaBridgeAttached: Boolean = false
     var isPaused: Boolean = false
     var fingerprintScriptHandler: ScriptHandler? = null
@@ -171,6 +173,7 @@ class WebViewStore(private val appContext: Context) {
         privacyShieldEnabled: Boolean,
         autoSignupEnabled: Boolean = false,
         metaAutoEnabled: Boolean = false,
+        managePassActive: Boolean = false,
         desktopModeEnabled: Boolean = false,
         callbacks: WebViewCallbacks
     ): WebViewHolder {
@@ -179,18 +182,20 @@ class WebViewStore(private val appContext: Context) {
         if (existing != null) {
             val autoChanged = existing.autoSignupEnabled != autoSignupEnabled
             val metaChanged = existing.metaAutoEnabled != metaAutoEnabled
+            val manageChanged = existing.managePassActive != managePassActive
             val desktopChanged = existing.lastDesktopModeEnabled != desktopModeEnabled
             existing.autoSignupEnabled = autoSignupEnabled
             existing.metaAutoEnabled = metaAutoEnabled
+            existing.managePassActive = managePassActive
             existing.latestCallbacks = callbacks
             syncAutoBridgeAttachment(existing, autoSignupEnabled)
-            syncMetaBridgeAttachment(existing, metaAutoEnabled)
+            syncMetaBridgeAttachment(existing, metaAutoEnabled || managePassActive)
             applyIdentityAndShield(existing, customUserAgent, identitySeed, privacyShieldEnabled, profileLabel, phoneProfileId, desktopModeEnabled)
             if (!existing.clientsAttached) {
                 attachClients(existing.webView, browserId, tabId, privacyShieldEnabled, callbacks)
                 existing.clientsAttached = true
             }
-            if ((autoChanged || (desktopChanged && autoSignupEnabled)) && InstagramAutoSignupHelper.isInstagramUrl(existing.webView.url)) {
+            if ((autoChanged || (desktopChanged && autoSignupEnabled)) && !managePassActive && InstagramAutoSignupHelper.isInstagramUrl(existing.webView.url)) {
                 val script = if (autoSignupEnabled) {
                     InstagramAutoSignupHelper.buildInstallScript(true, desktopModeEnabled)
                 } else {
@@ -205,6 +210,14 @@ class WebViewStore(private val appContext: Context) {
                     MetaAuthAutoHelper.buildToggleFlagScript(false)
                 }
                 existing.webView.evaluateJavascript(metaScript, null)
+            }
+            if (manageChanged && MetaManagePassHelper.isInstagramManageUrl(existing.webView.url)) {
+                val manageScript = if (managePassActive) {
+                    MetaManagePassHelper.buildInstallScript(true)
+                } else {
+                    MetaManagePassHelper.buildToggleFlagScript(false)
+                }
+                existing.webView.evaluateJavascript(manageScript, null)
             }
             focusWebView(k)
             return existing
@@ -256,10 +269,11 @@ class WebViewStore(private val appContext: Context) {
         val holder = WebViewHolder(browserId, tabId, webView).apply {
             this.autoSignupEnabled = autoSignupEnabled
             this.metaAutoEnabled = metaAutoEnabled
+            this.managePassActive = managePassActive
             this.latestCallbacks = callbacks
         }
         syncAutoBridgeAttachment(holder, autoSignupEnabled)
-        syncMetaBridgeAttachment(holder, metaAutoEnabled)
+        syncMetaBridgeAttachment(holder, metaAutoEnabled || managePassActive)
         applyIdentityAndShield(holder, customUserAgent, identitySeed, privacyShieldEnabled, profileLabel, phoneProfileId, desktopModeEnabled)
         attachClients(webView, browserId, tabId, privacyShieldEnabled, callbacks)
         holder.clientsAttached = true
@@ -311,7 +325,10 @@ class WebViewStore(private val appContext: Context) {
 
     private fun syncMetaBridgeAttachment(holder: WebViewHolder, enabled: Boolean) {
         if (enabled && !holder.hasMetaBridgeAttached) {
-            holder.webView.addJavascriptInterface(BlastMetaJsBridge(appContext, holder, metaExecutor), "BlastMetaBridge")
+            holder.webView.addJavascriptInterface(
+                BlastMetaJsBridge(appContext, holder, metaExecutor) { bId -> getCookieManagerForBrowser(bId) },
+                "BlastMetaBridge"
+            )
             holder.hasMetaBridgeAttached = true
         } else if (!enabled && holder.hasMetaBridgeAttached) {
             runCatching { holder.webView.removeJavascriptInterface("BlastMetaBridge") }
@@ -322,7 +339,8 @@ class WebViewStore(private val appContext: Context) {
     private class BlastMetaJsBridge(
         private val appContext: Context,
         private val holder: WebViewHolder,
-        private val executor: ExecutorService
+        private val executor: ExecutorService,
+        private val cookieManagerProvider: (String) -> CookieManager
     ) {
         @JavascriptInterface
         fun getStateJson(): String {
@@ -353,6 +371,50 @@ class WebViewStore(private val appContext: Context) {
             holder.webView.post {
                 holder.latestCallbacks?.onMetaRestartRequested?.invoke(holder.browserId, holder.tabId)
             }
+        }
+
+        @JavascriptInterface
+        fun requestManagePass() {
+            holder.webView.post {
+                holder.latestCallbacks?.onMetaManagePassRequested?.invoke(holder.browserId, holder.tabId)
+            }
+        }
+
+        @JavascriptInterface
+        fun captureInstagramCookies(): String {
+            return runCatching {
+                val cm = cookieManagerProvider(holder.browserId)
+                cm.flush()
+                val merged = LinkedHashMap<String, String>()
+                listOf(
+                    "https://www.instagram.com/",
+                    "https://accountscenter.instagram.com/",
+                    "https://instagram.com/"
+                ).forEach { targetUrl ->
+                    val raw = cm.getCookie(targetUrl).orEmpty()
+                    raw.split(";").forEach { part ->
+                        val trimmed = part.trim()
+                        if (trimmed.contains("=")) {
+                            val idx = trimmed.indexOf('=')
+                            val name = trimmed.substring(0, idx).trim()
+                            val value = trimmed.substring(idx + 1).trim()
+                            if (name.isNotEmpty() && !merged.containsKey(name)) {
+                                merged[name] = value
+                            }
+                        }
+                    }
+                }
+                if (merged.isEmpty()) "" else merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            }.getOrDefault("")
+        }
+
+        @JavascriptInterface
+        fun copyInstagramCookies(): Boolean {
+            val captured = captureInstagramCookies().ifBlank {
+                MetaAuthStateManager.getState(appContext, holder.browserId).manageIgCookies
+            }
+            if (captured.isBlank()) return false
+            return copyText("Instagram Cookies", captured)
         }
 
         @JavascriptInterface
@@ -844,13 +906,31 @@ class WebViewStore(private val appContext: Context) {
             .filter { it.browserId == browserId }
             .forEach { holder ->
                 holder.metaAutoEnabled = enabled
-                syncMetaBridgeAttachment(holder, enabled)
+                syncMetaBridgeAttachment(holder, enabled || holder.managePassActive)
                 val currentUrl = holder.webView.url
                 if (MetaAuthAutoHelper.isMetaUrl(currentUrl)) {
                     val script = if (enabled) {
                         MetaAuthAutoHelper.buildInstallScript(true)
                     } else {
                         MetaAuthAutoHelper.buildToggleFlagScript(false)
+                    }
+                    holder.webView.evaluateJavascript(script, null)
+                }
+            }
+    }
+
+    fun updateMetaManagePassForBrowser(browserId: String, enabled: Boolean) {
+        holders.values
+            .filter { it.browserId == browserId }
+            .forEach { holder ->
+                holder.managePassActive = enabled
+                syncMetaBridgeAttachment(holder, holder.metaAutoEnabled || enabled)
+                val currentUrl = holder.webView.url
+                if (MetaManagePassHelper.isInstagramManageUrl(currentUrl)) {
+                    val script = if (enabled) {
+                        MetaManagePassHelper.buildInstallScript(true)
+                    } else {
+                        MetaManagePassHelper.buildToggleFlagScript(false)
                     }
                     holder.webView.evaluateJavascript(script, null)
                 }
@@ -879,7 +959,9 @@ class WebViewStore(private val appContext: Context) {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString().orEmpty()
                 val holder = holders[key(browserId, tabId)]
-                if (holder?.metaAutoEnabled == true && url.startsWith("intent://", ignoreCase = true)) {
+                if ((holder?.metaAutoEnabled == true || holder?.managePassActive == true) &&
+                    url.startsWith("intent://", ignoreCase = true)
+                ) {
                     val fallback = runCatching {
                         Intent.parseUri(url, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url")
                     }.getOrNull()
@@ -913,6 +995,9 @@ class WebViewStore(private val appContext: Context) {
                 if (view != null && holder?.metaAutoEnabled == true && MetaAuthAutoHelper.isMetaUrl(safeUrl)) {
                     view.evaluateJavascript(MetaAuthAutoHelper.buildInstallScript(true), null)
                 }
+                if (view != null && holder?.managePassActive == true && MetaManagePassHelper.isInstagramManageUrl(safeUrl)) {
+                    view.evaluateJavascript(MetaManagePassHelper.buildInstallScript(true), null)
+                }
                 callbacks.onPageStarted(tabId, safeUrl)
                 callbacks.onUrlChanged(
                     tabId,
@@ -926,7 +1011,7 @@ class WebViewStore(private val appContext: Context) {
                 val safeUrl = url.orEmpty()
                 val holder = holders[key(browserId, tabId)]
                 holder?.isPageLoading = false
-                if (holder?.autoSignupEnabled == true || holder?.metaAutoEnabled == true) {
+                if (holder?.autoSignupEnabled == true || holder?.metaAutoEnabled == true || holder?.managePassActive == true) {
                     getCookieManagerForBrowser(browserId).flush()
                 }
                 if (view != null && holder?.lastDesktopModeEnabled == true) {
@@ -943,7 +1028,7 @@ class WebViewStore(private val appContext: Context) {
                         }, 120L)
                     }
                 }
-                if (view != null && holder?.autoSignupEnabled == true && InstagramAutoSignupHelper.isInstagramUrl(safeUrl)) {
+                if (view != null && holder?.autoSignupEnabled == true && holder.managePassActive != true && InstagramAutoSignupHelper.isInstagramUrl(safeUrl)) {
                     view.evaluateJavascript(
                         InstagramAutoSignupHelper.buildInstallScript(true, holder.lastDesktopModeEnabled == true),
                         null
@@ -951,6 +1036,9 @@ class WebViewStore(private val appContext: Context) {
                 }
                 if (view != null && holder?.metaAutoEnabled == true && MetaAuthAutoHelper.isMetaUrl(safeUrl)) {
                     view.evaluateJavascript(MetaAuthAutoHelper.buildInstallScript(true), null)
+                }
+                if (view != null && holder?.managePassActive == true && MetaManagePassHelper.isInstagramManageUrl(safeUrl)) {
+                    view.evaluateJavascript(MetaManagePassHelper.buildInstallScript(true), null)
                 }
                 callbacks.onPageFinished(
                     tabId,
@@ -969,7 +1057,7 @@ class WebViewStore(private val appContext: Context) {
                         null
                     )
                 }
-                if (view != null && holder?.autoSignupEnabled == true && InstagramAutoSignupHelper.isInstagramUrl(safeUrl)) {
+                if (view != null && holder?.autoSignupEnabled == true && holder.managePassActive != true && InstagramAutoSignupHelper.isInstagramUrl(safeUrl)) {
                     view.evaluateJavascript(
                         InstagramAutoSignupHelper.buildInstallScript(true, holder.lastDesktopModeEnabled == true),
                         null
@@ -977,6 +1065,9 @@ class WebViewStore(private val appContext: Context) {
                 }
                 if (view != null && holder?.metaAutoEnabled == true && MetaAuthAutoHelper.isMetaUrl(safeUrl)) {
                     view.evaluateJavascript(MetaAuthAutoHelper.buildInstallScript(true), null)
+                }
+                if (view != null && holder?.managePassActive == true && MetaManagePassHelper.isInstagramManageUrl(safeUrl)) {
+                    view.evaluateJavascript(MetaManagePassHelper.buildInstallScript(true), null)
                 }
                 callbacks.onUrlChanged(
                     tabId,
@@ -1074,7 +1165,7 @@ class WebViewStore(private val appContext: Context) {
                 result: JsResult?
             ): Boolean {
                 val holder = holders[key(browserId, tabId)]
-                if (holder?.metaAutoEnabled == true) {
+                if (holder?.metaAutoEnabled == true || holder?.managePassActive == true) {
                     result?.confirm()
                     return true
                 }
@@ -1368,6 +1459,84 @@ class WebViewStore(private val appContext: Context) {
         } else {
             true
         }
+    }
+
+    suspend fun clearInstagramCookiesAndStorage(browserId: String): Boolean = withContext(Dispatchers.Main) {
+        val igUrls = listOf(
+            "https://instagram.com/",
+            "https://www.instagram.com/",
+            "https://m.instagram.com/",
+            "https://accountscenter.instagram.com/",
+            "https://i.instagram.com/"
+        )
+        val igDomains = listOf(
+            ".instagram.com",
+            "instagram.com",
+            "www.instagram.com",
+            "m.instagram.com",
+            "accountscenter.instagram.com",
+            "i.instagram.com"
+        )
+
+        val browserHolders = holders.values.filter { it.browserId == browserId }
+        browserHolders.forEach { holder ->
+            val currentUrl = holder.webView.url.orEmpty()
+            if (MetaManagePassHelper.isInstagramManageUrl(currentUrl)) {
+                holder.webView.stopLoading()
+                runCatching {
+                    holder.webView.evaluateJavascript(
+                        """
+                        (function() {
+                          try { localStorage.clear(); } catch (e) {}
+                          try { sessionStorage.clear(); } catch (e) {}
+                          try {
+                            if (window.indexedDB && indexedDB.databases) {
+                              indexedDB.databases().then(function(dbs) {
+                                (dbs || []).forEach(function(db) {
+                                  if (db && db.name) indexedDB.deleteDatabase(db.name);
+                                });
+                              }).catch(function() {});
+                            }
+                          } catch (e) {}
+                          try {
+                            if (window.caches && caches.keys) {
+                              caches.keys().then(function(keys) {
+                                return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+                              }).catch(function() {});
+                            }
+                          } catch (e) {}
+                        })();
+                        """.trimIndent(),
+                        null
+                    )
+                }
+            }
+            holder.webView.clearCache(true)
+            holder.webView.clearFormData()
+        }
+
+        val cm = getCookieManagerForBrowser(browserId)
+        val profile = getOrCreateProfile(browserId)
+        val storage = runCatching { profile?.webStorage ?: WebStorage.getInstance() }.getOrNull()
+
+        igUrls.forEach { originUrl ->
+            runCatching { storage?.deleteOrigin(originUrl.trimEnd('/')) }
+            val rawCookies = runCatching { cm.getCookie(originUrl) }.getOrNull().orEmpty()
+            if (rawCookies.isNotBlank()) {
+                val names = rawCookies.split(";")
+                    .mapNotNull { pair -> pair.substringBefore('=', "").trim().takeIf { it.isNotEmpty() } }
+                    .distinct()
+                names.forEach { name ->
+                    cm.setCookie(originUrl, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/")
+                    igDomains.forEach { dom ->
+                        cm.setCookie(originUrl, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=$dom")
+                        cm.setCookie(originUrl, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=$dom; Secure; SameSite=None")
+                    }
+                }
+            }
+        }
+        runCatching { cm.flush() }
+        true
     }
 
     fun deleteBrowserProfile(browserId: String) {

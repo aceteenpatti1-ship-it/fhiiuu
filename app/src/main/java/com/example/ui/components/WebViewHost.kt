@@ -28,6 +28,7 @@ fun WebViewHost(
     privacyShieldEnabled: Boolean,
     autoSignupEnabled: Boolean,
     metaAutoEnabled: Boolean = false,
+    managePassActive: Boolean = false,
     desktopModeEnabled: Boolean = false,
     store: WebViewStore,
     onPageStarted: (tabId: String, url: String) -> Unit,
@@ -46,6 +47,7 @@ fun WebViewHost(
     onHumanOrErrorDetected: (reason: String) -> Unit = {},
     onSignupCompletedCandidate: (browserId: String) -> Unit = {},
     onMetaRestartRequested: (browserId: String, tabId: String) -> Unit = { _, _ -> },
+    onMetaManagePassRequested: (browserId: String, tabId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val currentOnPageStarted = rememberUpdatedState(onPageStarted)
@@ -64,6 +66,7 @@ fun WebViewHost(
     val currentOnHumanOrError = rememberUpdatedState(onHumanOrErrorDetected)
     val currentOnSignupCandidate = rememberUpdatedState(onSignupCompletedCandidate)
     val currentOnMetaRestart = rememberUpdatedState(onMetaRestartRequested)
+    val currentOnMetaManagePass = rememberUpdatedState(onMetaManagePassRequested)
 
     val callbacks = remember {
         WebViewCallbacks(
@@ -82,7 +85,8 @@ fun WebViewHost(
             onRequestOtpFromTelegram = { currentOnRequestOtp.value() },
             onHumanOrErrorDetected = { reason -> currentOnHumanOrError.value(reason) },
             onSignupCompletedCandidate = { bId -> currentOnSignupCandidate.value(bId) },
-            onMetaRestartRequested = { bId, tId -> currentOnMetaRestart.value(bId, tId) }
+            onMetaRestartRequested = { bId, tId -> currentOnMetaRestart.value(bId, tId) },
+            onMetaManagePassRequested = { bId, tId -> currentOnMetaManagePass.value(bId, tId) }
         )
     }
 
@@ -105,6 +109,7 @@ fun WebViewHost(
                 privacyShieldEnabled = privacyShieldEnabled,
                 autoSignupEnabled = autoSignupEnabled,
                 metaAutoEnabled = metaAutoEnabled,
+                managePassActive = managePassActive,
                 desktopModeEnabled = desktopModeEnabled,
                 callbacks = callbacks
             )

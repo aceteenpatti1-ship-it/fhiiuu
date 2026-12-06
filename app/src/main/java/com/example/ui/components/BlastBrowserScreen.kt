@@ -10,19 +10,25 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +69,8 @@ fun BlastBrowserScreen(
     val clearInProgress by browserViewModel.clearInProgress.collectAsStateWithLifecycle()
     val metaAutoEnabled by browserViewModel.metaAutoEnabled.collectAsStateWithLifecycle()
     val metaStartInProgress by browserViewModel.metaStartInProgress.collectAsStateWithLifecycle()
+    val metaManagePassEnabled by browserViewModel.metaManagePassEnabled.collectAsStateWithLifecycle()
+    val managePassStartInProgress by browserViewModel.managePassStartInProgress.collectAsStateWithLifecycle()
     val pinnedLinks by pinnedLinksViewModel.pinnedLinks.collectAsStateWithLifecycle()
 
     val activeBrowser = remember(browserSessions, activeBrowserId) {
@@ -87,6 +95,9 @@ fun BlastBrowserScreen(
     var showTunnelDialog by remember { mutableStateOf(false) }
     var showUtlsDialog by remember { mutableStateOf(false) }
     var showMultiProfileNotice by remember { mutableStateOf(false) }
+    var showManagePassDialog by remember { mutableStateOf(false) }
+    var managePassNumberInput by remember { mutableStateOf("") }
+    var managePassPasswordInput by remember { mutableStateOf("809090") }
 
     var showPinnedLinkSheet by remember { mutableStateOf(false) }
     var editingPinnedLink by remember { mutableStateOf<PinnedLink?>(null) }
@@ -288,6 +299,19 @@ fun BlastBrowserScreen(
                     metaStartInProgress = metaStartInProgress,
                     onMetaStart = { browserViewModel.startMetaAuth() },
                     onMetaStop = { browserViewModel.stopMetaAuth() },
+                    managePassActive = metaManagePassEnabled,
+                    managePassInProgress = managePassStartInProgress,
+                    onManagePassStart = {
+                        val (num, pwd) = browserViewModel.currentMetaCredentials()
+                        if (num.isNotBlank()) {
+                            browserViewModel.startMetaManagePass()
+                        } else {
+                            managePassNumberInput = ""
+                            managePassPasswordInput = pwd.ifBlank { "809090" }
+                            showManagePassDialog = true
+                        }
+                    },
+                    onManagePassStop = { browserViewModel.stopMetaManagePass() },
                     onOpenUserAgent = { showUserAgentSheet = true }
                 )
             }
@@ -356,6 +380,7 @@ fun BlastBrowserScreen(
                             privacyShieldEnabled = activeBrowser.shieldEnabled,
                             autoSignupEnabled = activeBrowser.autoEnabled,
                             metaAutoEnabled = metaAutoEnabled,
+                            managePassActive = metaManagePassEnabled,
                             desktopModeEnabled = activeBrowser.desktopModeEnabled,
                             store = browserViewModel.webViewStore,
                             onPageStarted = { tabId, u ->
@@ -409,6 +434,16 @@ fun BlastBrowserScreen(
                             },
                             onMetaRestartRequested = { bId, tId ->
                                 browserViewModel.startMetaAuth(bId, tId)
+                            },
+                            onMetaManagePassRequested = { bId, tId ->
+                                val (num, pwd) = browserViewModel.currentMetaCredentials()
+                                if (num.isNotBlank()) {
+                                    browserViewModel.startMetaManagePass(bId, tId)
+                                } else {
+                                    managePassNumberInput = ""
+                                    managePassPasswordInput = pwd.ifBlank { "809090" }
+                                    showManagePassDialog = true
+                                }
                             }
                         )
                     }
@@ -609,5 +644,54 @@ fun BlastBrowserScreen(
 
     if (showMultiProfileNotice) {
         MultiProfileUnavailableDialog(onDismiss = { showMultiProfileNotice = false })
+    }
+
+    if (showManagePassDialog) {
+        AlertDialog(
+            onDismissRequest = { showManagePassDialog = false },
+            title = { Text("Manage Pass (Instagram)") },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter the phone number and password used for your Meta account:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = managePassNumberInput,
+                        onValueChange = { managePassNumberInput = it },
+                        label = { Text("Phone (+8801...)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = managePassPasswordInput,
+                        onValueChange = { managePassPasswordInput = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showManagePassDialog = false
+                        browserViewModel.startMetaManagePass(
+                            customNumber = managePassNumberInput,
+                            customPassword = managePassPasswordInput
+                        )
+                    }
+                ) {
+                    Text("Start")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManagePassDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
